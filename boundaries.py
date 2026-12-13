@@ -7,7 +7,7 @@ from scipy.special import log_softmax
 from sklearn.feature_extraction import DictVectorizer
 from sklearn.linear_model import LogisticRegression
 
-from data import NUMBER, PLACEHOLDER
+from data import ESCAPE, NUMBER, PLACEHOLDER, mask_unicode_codes
 from model import RankingData
 
 NONE = "NONE"
@@ -37,7 +37,10 @@ def original_number(candidate):
             break
         start += placeholder.end() - placeholder.start()
     number = NUMBER.match(original, start)
-    if number is None:
+    if candidate.clean and (number is None or number[0] != candidate.raw):
+        # A code adjacent to a number may change the original regex match.
+        number = NUMBER.match(mask_unicode_codes(original), start)
+    if number is None or (candidate.clean and original[number.start():number.end()] != candidate.raw):
         raise ValueError(f"Cannot map number to buyer message at position {start}")
     return original, number
 
@@ -169,9 +172,6 @@ def rank_boundaries(candidate, alternatives, vectorizer, ranker):
     return alternatives[max(allowed, key=lambda i: scores[i])], unfiltered
 
 
-ESCAPE = re.compile(r"\\u[0-9A-Fa-f]{4}")
-
-
 COMPOUND = re.compile(
     r"(?<!\w)(?:(?:\d{1,2}\s*)?(?:миллион(?:а|ов)?|лям(?:а|ов)?)|\d{1,2}\s*(?:млн|мил[ьл]?|м))"
     r"\.?[^\S\r\n]*\d{2,3}(?:[.,]000)?(?:[^\S\r\n]*(?:тысяч\w*|тыс\.?|т\.?)"
@@ -200,7 +200,7 @@ def clean_rows(rows, indices):
     return [
         replace(row, candidates=[
             replace(row.candidates[i], messages=tuple(
-                ESCAPE.sub(lambda m: " " * len(m[0]), msg) for msg in row.candidates[i].messages
+                mask_unicode_codes(msg) for msg in row.candidates[i].messages
             )) for i in keep
         ]) for row, keep in zip(rows, indices, strict=True)
     ]

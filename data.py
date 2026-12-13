@@ -58,6 +58,7 @@ class Candidate:
     messages: tuple[str, ...]
     sides: tuple[bool, ...]
     vertical: str
+    clean: bool = False
 
 
 @dataclass
@@ -69,7 +70,14 @@ class Dialog:
     candidates: list[Candidate]
 
 
-def load_rows(path: Path) -> list[Dialog]:
+ESCAPE = re.compile(r"\\u[0-9A-Fa-f]{4}")
+
+
+def mask_unicode_codes(text):
+    return ESCAPE.sub(lambda match: " " * len(match[0]), text)
+
+
+def load_rows(path: Path, *, clean=False) -> list[Dialog]:
     rows = []
     with path.open(encoding="utf-8-sig", newline="") as f:
         for row in csv.DictReader(f, strict=True):
@@ -80,13 +88,16 @@ def load_rows(path: Path) -> list[Dialog]:
             for turn, message in enumerate(messages):
                 if message["side"] is not False:
                     continue
-                text = PLACEHOLDER.sub("", message["text"])
+                text = message["text"]
+                if clean:
+                    text = mask_unicode_codes(text)
+                text = PLACEHOLDER.sub("", text)
                 for match in NUMBER.finditer(text):
                     lo, hi = max(0, match.start() - 70), min(len(text), match.end() + 70)
                     candidates.append(Candidate(
                         number_value(match), match.group(), text,
                         text[lo:match.start()], text[match.end():hi], turn,
-                        match.start(), texts, sides, row["vertical"],
+                        match.start(), texts, sides, row["vertical"], clean,
                     ))
             positive = row.get("target", "NONE") != "NONE"
             rows.append(Dialog(row["chat_id"], row["vertical"], positive,

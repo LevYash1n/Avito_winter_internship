@@ -66,19 +66,20 @@ def rising(row, spans, scores, base):
 
 
 def predict(rows, gold, encoder, head, tokenizer, legacy, extended, label):
-    data = prepare(rows, gold, embeddings(encoder, tokenizer, rows, f"{label} baseline"), legacy)
+    clean, options = extended.prepare(rows, gold, clean=True, vectors=None)
+    if any(len(a.candidates) != len(b.candidates) for a, b in zip(rows, clean.rows, strict=True)):
+        raise ValueError("Prediction rows must be loaded with clean=True")
+    vectors = embeddings(encoder, tokenizer, clean.rows, label)
+    data = prepare(rows, gold, vectors, legacy)
     base, margins = model.predict_listwise(head, data)
     cuts = np.cumsum([len(x) for x in data.fragments])[:-1]
+    scores_by_dialogue = np.split(margins, cuts)
     raised = [
         rising(row, spans, scores, original)
-        for row, spans, scores, original in zip(rows, data.fragments, np.split(margins, cuts), base, strict=True)
+        for row, spans, scores, original in zip(rows, data.fragments, scores_by_dialogue, base, strict=True)
     ]
-    clean, options = extended.prepare(rows, gold, clean=True, vectors=None)
-    clean.vectors = embeddings(encoder, tokenizer, clean.rows, f"{label} cleaned")
-    _, margins = model.predict_listwise(head, clean)
-    cuts = np.cumsum([len(x) for x in clean.fragments])[:-1]
     expanded = []
-    for scores, variants in zip(np.split(margins, cuts), options, strict=True):
+    for scores, variants in zip(scores_by_dialogue, options, strict=True):
         best, text = max(
             ((float(score) + p, option)
              for score, candidates in zip(scores, variants, strict=True) for option, p in candidates),
@@ -149,10 +150,10 @@ def main():
     encoder, head = model.restore(weights, checkpoint, device)
     legacy, extended = load_boundary_models(paths["train"])
     if args.evaluate:
-        val, gold = load_rows(paths["val"]), read_targets(paths["val"])
+        val, gold = load_rows(paths["val"], clean=True), read_targets(paths["val"])
         variants = predict(val, gold, encoder, head, tokenizer, legacy, extended, "val")
         print(json.dumps({key: scores(val, gold, value) for key, value in variants.items()}, indent=2))
-    test = load_rows(paths["test"])
+    test = load_rows(paths["test"], clean=True)
     ids = [row.chat_id for row in test]
     result = predict(test, dict.fromkeys(ids, "NONE"), encoder, head, tokenizer, legacy, extended, "test")
     if args.output.resolve() in {path.resolve() for path in paths.values()}:
